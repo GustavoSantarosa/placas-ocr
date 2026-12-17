@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -13,6 +14,23 @@ from app.config import load_config
 from web.runner import PipelineRunner
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_env() -> None:
+    """Carrega o .env (KEY=VALUE por linha) no ambiente, sem dependência externa."""
+    env = ROOT / ".env"
+    if not env.exists():
+        return
+    for line in env.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env()
+
 app = Flask(__name__, static_folder=str(Path(__file__).parent / "static"))
 runner = PipelineRunner()
 

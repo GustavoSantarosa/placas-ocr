@@ -90,6 +90,18 @@ class Tracker:
                 return Confirmation(track_id=track.track_id, plate=text, votes=count)
         return None
 
+    def candidates(self) -> list[tuple[int, str, int]]:
+        """Melhor leitura provisória de cada track ativo (track_id, placa, votos).
+
+        Útil para a UI mostrar o que está sendo lido AGORA, antes de confirmar.
+        """
+        out = []
+        for t in self._tracks:
+            text, count = t.best()
+            if text:
+                out.append((t.track_id, text, count))
+        return out
+
     def age_out(self) -> None:
         """Envelhece e descarta tracks que sumiram."""
         for t in self._tracks:

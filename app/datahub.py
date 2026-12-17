@@ -1,0 +1,89 @@
+"""Consulta a placa no DataHub — SÓ para placas CONFIRMADAS.
+
+IMPORTANTE (custo/cota): uma câmera lê muitas placas por minuto. Consultar toda
+leitura estouraria o limite do proxy/DataHub. Por isso este cliente é chamado
+APENAS no momento em que a votação CONFIRMA uma placa (poucas, alta confiança),
+e cacheia por placa pra nunca consultar a mesma duas vezes na sessão.
+
+Auth: header Authorization: Bearer fdx_... (chave de API criada no painel do DataHub,
+em "Chaves de API"). Lida do ambiente DATAHUB_TOKEN — nunca hardcode a chave.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.request
+from dataclasses import dataclass
+
+BASE_URL = os.environ.get("DATAHUB_BASE_URL", "https://datahub.falcon-server.com.br")
+_PLATE = re.compile(r"[^A-Z0-9]")
+
+
+@dataclass
+class VehicleInfo:
+    found: bool
+    placa: str
+    marca: str = ""
+    modelo: str = ""
+    ano: str = ""
+    cor: str = ""
+    municipio: str = ""
+    uf: str = ""
+    indicios_roubo: bool = False
+    error: str = ""
+
+    def resumo(self) -> str:
+        if not self.found:
+            return self.error or "não encontrada"
+        p = f"{self.marca} {self.modelo}".strip()
+        extra = " / ".join(x for x in [self.ano, self.cor, f"{self.municipio}-{self.uf}".strip("-")] if x)
+        return f"{p} ({extra})" if extra else p
+
+
+class DataHubClient:
+    """Cliente mínimo e opcional. Se não houver token, fica desabilitado."""
+
+    def __init__(self, token: str | None = None, base_url: str = BASE_URL, timeout: float = 8.0):
+        self.token = token or os.environ.get("DATAHUB_TOKEN", "")
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self._cache: dict[str, VehicleInfo] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.token)
+
+    def lookup(self, placa: str) -> VehicleInfo:
+        placa = _PLATE.sub("", placa.upper())
+        if placa in self._cache:
+            return self._cache[placa]
+
+        if not self.enabled:
+            info = VehicleInfo(found=False, placa=placa, error="DataHub desabilitado (sem token)")
+            self._cache[placa] = info
+            return info
+
+        url = f"{self.base_url}/private/v1/vehicles/{placa}/search"
+        req = urllib.request.Request(url, headers={
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 (URL fixa nossa)
+                payload = json.loads(resp.read().decode("utf-8"))
+            d = payload.get("data", payload) or {}
+            info = VehicleInfo(
+                found=True, placa=placa,
+                marca=d.get("marca", ""), modelo=d.get("modelo", ""),
+                ano=str(d.get("ano", "")), cor=d.get("cor", ""),
+                municipio=d.get("municipio", ""), uf=d.get("uf", ""),
+                indicios_roubo=bool(d.get("indicios_roubo", False)),
+            )
+        except Exception as exc:  # noqa: BLE001 — qualquer falha vira "não confirmada", sem derrubar o pipeline
+            code = getattr(exc, "code", None)
+            msg = f"HTTP {code}" if code else f"{type(exc).__name__}"
+            info = VehicleInfo(found=False, placa=placa, error=msg)
+
+        self._cache[placa] = info
+        return info

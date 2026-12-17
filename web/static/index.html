@@ -99,8 +99,8 @@
     </fieldset>
 
     <div class="row">
-      <div><label>FPS</label><input id="fps" type="number" value="2" min="1" step="1"></div>
-      <div><label>Votos</label><input id="votes" type="number" value="3" min="1" step="1"></div>
+      <div><label>FPS</label><input id="fps" type="number" value="4" min="1" step="1"></div>
+      <div><label>Votos</label><input id="votes" type="number" value="2" min="1" step="1"></div>
     </div>
 
     <fieldset id="fullBox" style="display:none">
@@ -138,9 +138,18 @@
     </div>
 
     <div class="panel" style="margin-top:16px">
+      <h2>Lendo agora (provisório)</h2>
+      <div class="hint" style="margin-top:-6px;margin-bottom:8px">O que o OCR está lendo neste instante, antes de confirmar por votação.</div>
+      <table>
+        <thead><tr><th>Placa</th><th>Tipo</th><th>Votos</th><th>Track</th></tr></thead>
+        <tbody id="candRows"><tr><td colspan="4" class="hint">—</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
       <h2>Placas confirmadas</h2>
       <table>
-        <thead><tr><th>Placa</th><th>Tipo</th><th>t (vídeo)</th><th>Conf.</th><th>Track</th></tr></thead>
+        <thead><tr><th>Placa</th><th>Tipo</th><th>Veículo (DataHub)</th><th>Conf.</th><th>t</th></tr></thead>
         <tbody id="plateRows"><tr><td colspan="5" class="hint">nenhuma ainda</td></tr></tbody>
       </table>
     </div>
@@ -170,8 +179,12 @@ $("btnLoadCam").addEventListener("click", () => {
   const i = $("camSelect").value;
   if(i === ""){ alert("Escolha uma câmera."); return; }
   const cam = CAMS[i];
-  const tkn = $("camToken").value.trim();
+  let raw = $("camToken").value.trim();
+  // tolera colar a URL inteira ou o curl: extrai o tkn=...
+  const m = raw.match(/tkn=([A-Za-z0-9]+)/);
+  const tkn = m ? m[1] : raw;
   if(!tkn){ alert("Cole o token (tkn) da câmera — pegue no DevTools."); return; }
+  $("camToken").value = tkn;  // normaliza o campo
   $("srcType").value = "hls";
   $("srcType").dispatchEvent(new Event("change"));
   $("srcUri").value = cam.base.replace("{slug}", cam.slug).replace("{token}", tkn);
@@ -248,18 +261,37 @@ async function poll(){
     $("stCount").textContent = s.plates.length;
     if(s.error) showErr(s.error);
 
+    const cb = $("candRows");
+    const cands = s.candidates || [];
+    if(cands.length === 0){
+      cb.innerHTML = '<tr><td colspan="4" class="hint">—</td></tr>';
+    } else {
+      cb.innerHTML = cands.map(c => `
+        <tr>
+          <td class="plate">${c.plate}</td>
+          <td><span class="tag ${c.kind||''}">${c.kind||'?'}</span></td>
+          <td>${c.votes}</td>
+          <td>${c.track_id}</td>
+        </tr>`).join("");
+    }
+
     const tb = $("plateRows");
     if(s.plates.length === 0){
       tb.innerHTML = '<tr><td colspan="5" class="hint">nenhuma ainda</td></tr>';
     } else {
-      tb.innerHTML = s.plates.map(p => `
+      tb.innerHTML = s.plates.map(p => {
+        let veic = '<span class="hint">—</span>';
+        if(p.existe === true)  veic = (p.roubo ? '🚨 ' : '') + (p.veiculo || 'existe');
+        else if(p.existe === false) veic = '<span style="color:var(--danger)">não encontrada</span>';
+        return `
         <tr>
           <td class="plate">${p.plate}</td>
           <td><span class="tag ${p.kind||''}">${p.kind||'?'}</span></td>
-          <td>${p.video_ts}s</td>
+          <td>${veic}</td>
           <td>${p.confidence}</td>
-          <td>${p.track_id}</td>
-        </tr>`).join("");
+          <td>${p.video_ts}s</td>
+        </tr>`;
+      }).join("");
     }
   }catch(e){ /* servidor reiniciando */ }
 }

@@ -61,7 +61,8 @@ tracking:
 
 voting:
   # Nº mínimo de leituras iguais num track para confirmar a placa.
-  min_votes: 3
+  # 2 é mais realista p/ câmera pública (veículo aparece em poucos frames).
+  min_votes: 2
 
 output:
   # Persistência DESLIGADA por padrão (ponto de atenção de LGPD — ver README).

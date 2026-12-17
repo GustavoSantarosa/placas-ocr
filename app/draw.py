@@ -5,13 +5,19 @@ import cv2
 import numpy as np
 
 
-def draw_detections(image: np.ndarray, detections, label: str | None = None) -> np.ndarray:
+def draw_detections(image: np.ndarray, detections, labels=None, label: str | None = None) -> np.ndarray:
+    """Desenha as bboxes. `labels` (lista) dá um texto por detecção (ex.: a placa lida);
+    `label` força um texto fixo em todas (modo demo)."""
     out = image.copy()
-    for det in detections:
+    for i, det in enumerate(detections):
         x1, y1, x2, y2 = det.bbox
         cv2.rectangle(out, (x1, y1), (x2, y2), (0, 255, 0), 2)
-        txt = label or f"placa {det.conf:.2f}"
-        cv2.putText(out, txt, (x1, max(0, y1 - 6)),
+        txt = label
+        if txt is None and labels is not None and i < len(labels) and labels[i]:
+            txt = labels[i]
+        if txt is None:
+            txt = f"placa {det.conf:.2f}"
+        cv2.putText(out, txt, (x1, max(12, y1 - 6)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
     return out
 
