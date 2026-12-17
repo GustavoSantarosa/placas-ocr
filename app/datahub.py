@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
@@ -69,22 +70,48 @@ class DataHubClient:
         req = urllib.request.Request(url, headers={
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
+            # Cloudflare (erro 1010) barra o User-Agent padrão do urllib como bot.
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) placas-ocr",
         })
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 (URL fixa nossa)
-                payload = json.loads(resp.read().decode("utf-8"))
-            d = payload.get("data", payload) or {}
-            info = VehicleInfo(
-                found=True, placa=placa,
-                marca=d.get("marca", ""), modelo=d.get("modelo", ""),
-                ano=str(d.get("ano", "")), cor=d.get("cor", ""),
-                municipio=d.get("municipio", ""), uf=d.get("uf", ""),
-                indicios_roubo=bool(d.get("indicios_roubo", False)),
-            )
-        except Exception as exc:  # noqa: BLE001 — qualquer falha vira "não confirmada", sem derrubar o pipeline
-            code = getattr(exc, "code", None)
-            msg = f"HTTP {code}" if code else f"{type(exc).__name__}"
-            info = VehicleInfo(found=False, placa=placa, error=msg)
-
+        info = self._fetch(req, placa)
         self._cache[placa] = info
         return info
+
+    def _fetch(self, req, placa: str) -> VehicleInfo:
+        """Lê SEMPRE o corpo, mesmo em erro HTTP: o DataHub às vezes devolve o
+        payload de sucesso (success=true) com status 403 (política de cache/CDN).
+        Decidimos por `success`/presença de dados, não pelo status HTTP."""
+        body, status = None, None
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                status = resp.status
+                body = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            try:
+                body = exc.read().decode("utf-8")   # corpo do erro pode ser sucesso
+            except Exception:  # noqa: BLE001
+                body = None
+        except Exception as exc:  # noqa: BLE001 — rede/timeout/etc.
+            return VehicleInfo(found=False, placa=placa, error=f"{type(exc).__name__}")
+
+        if not body:
+            return VehicleInfo(found=False, placa=placa, error=f"HTTP {status}")
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return VehicleInfo(found=False, placa=placa, error=f"HTTP {status} (corpo não-JSON)")
+
+        d = payload.get("data") or {}
+        success = payload.get("success", bool(d))
+        if not success or not d:
+            return VehicleInfo(found=False, placa=placa,
+                               error=payload.get("message") or f"HTTP {status}")
+
+        return VehicleInfo(
+            found=True, placa=placa,
+            marca=d.get("marca", ""), modelo=d.get("modelo", ""),
+            ano=str(d.get("ano", "")), cor=d.get("cor", ""),
+            municipio=d.get("municipio", ""), uf=d.get("uf", ""),
+            indicios_roubo=bool(d.get("indicios_roubo", False)),
+        )
