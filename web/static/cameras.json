@@ -1,0 +1,28 @@
+{
+  "comment": "Câmeras públicas conhecidas. O token (tkn) EXPIRA — cole o atual no painel (pegue no DevTools: F12 > Rede > filtro m3u8). O padrão da URL de Ourinhos é previsível: só muda o slug.",
+  "grupos": [
+    {
+      "nome": "Ourinhos/SP (servicesecurity.com.br)",
+      "base": "https://ipservice.aovivonanet.com.br:4433/hls/{slug}/0/index.m3u8?tkn={token}",
+      "headers": {
+        "Referer": "https://servicesecurity.com.br/",
+        "Origin": "https://servicesecurity.com.br",
+        "User-Agent": "Mozilla/5.0"
+      },
+      "cameras": [
+        { "nome": "Calçadão", "slug": "ourinhos-calcadao" },
+        { "nome": "Calçadão 2", "slug": "ourinhos-calcadao-2" },
+        { "nome": "Praça Recanto dos Pássaros", "slug": "ourinhos-praca-recanto-dos-passaros" },
+        { "nome": "Plaza Shopping ⭐ (lê placa)", "slug": "ourinhos-plaza-shopping" },
+        { "nome": "Feira da Lua Cohab", "slug": "ourinhos-feira-da-lua-cohab" },
+        { "nome": "Praça dos Skatistas", "slug": "ourinhos-praca-dos-skatistas" },
+        { "nome": "Praça Kennedy", "slug": "ourinhos-praca-kennedy" },
+        { "nome": "Praça dos Ferroviários", "slug": "ourinhos-praca-dos-ferroviarios" },
+        { "nome": "Praça Vila Perino", "slug": "ourinhos-praca-vila-perino" },
+        { "nome": "Praça São Pio X", "slug": "ourinhos-praca-sao-pio-x" },
+        { "nome": "Rio de Janeiro x Antônio Mori (panorâmica)", "slug": "ourinhos-rio-de-janeiro-x-antonio-mori" },
+        { "nome": "Altino Arantes x Cardoso Ribeiro", "slug": "ourinhos-altino-arantes-x-cardoso-ribeiro" }
+      ]
+    }
+  ]
+}

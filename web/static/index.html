@@ -68,6 +68,16 @@
     </select>
     <div class="hint">Demo usa visão clássica no vídeo sintético. Completo precisa de modelo de placa.</div>
 
+    <fieldset>
+      <legend>Câmeras públicas</legend>
+      <label>Câmera</label>
+      <select id="camSelect"><option value="">— escolher —</option></select>
+      <label>Token (tkn) — expira, pegue no DevTools</label>
+      <input id="camToken" placeholder="ex.: 1023010639">
+      <button class="btn ghost" id="btnLoadCam" style="width:100%;margin-top:10px">Carregar câmera</button>
+      <div class="hint">Preenche URL + headers automaticamente. Depois clique em Iniciar.</div>
+    </fieldset>
+
     <label>Tipo</label>
     <select id="srcType">
       <option value="file">Arquivo (.mp4)</option>
@@ -139,6 +149,37 @@
 
 <script>
 const $ = id => document.getElementById(id);
+
+// ---- catálogo de câmeras públicas ----
+let CAMS = [];  // lista achatada: {label, slug, base, headers}
+fetch("/static/cameras.json").then(r=>r.json()).then(data => {
+  const sel = $("camSelect");
+  (data.grupos||[]).forEach(g => {
+    const og = document.createElement("optgroup"); og.label = g.nome;
+    g.cameras.forEach(c => {
+      const idx = CAMS.length;
+      CAMS.push({ label:c.nome, slug:c.slug, base:g.base, headers:g.headers });
+      const o = document.createElement("option"); o.value = idx; o.textContent = c.nome;
+      og.appendChild(o);
+    });
+    sel.appendChild(og);
+  });
+}).catch(()=>{});
+
+$("btnLoadCam").addEventListener("click", () => {
+  const i = $("camSelect").value;
+  if(i === ""){ alert("Escolha uma câmera."); return; }
+  const cam = CAMS[i];
+  const tkn = $("camToken").value.trim();
+  if(!tkn){ alert("Cole o token (tkn) da câmera — pegue no DevTools."); return; }
+  $("srcType").value = "hls";
+  $("srcType").dispatchEvent(new Event("change"));
+  $("srcUri").value = cam.base.replace("{slug}", cam.slug).replace("{token}", tkn);
+  $("hdrReferer").value = cam.headers.Referer || "";
+  $("hdrOrigin").value = cam.headers.Origin || "";
+  $("hdrUA").value = cam.headers["User-Agent"] || "Mozilla/5.0";
+  $("mode").value = "full"; $("mode").dispatchEvent(new Event("change"));
+});
 
 $("srcType").addEventListener("change", e => {
   $("headersBox").style.display = e.target.value === "hls" ? "block" : "none";

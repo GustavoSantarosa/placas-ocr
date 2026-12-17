@@ -33,7 +33,8 @@ detection:
   model_path: models/placa_yolo.pt
 
   # Confiança mínima da detecção da placa.
-  conf_threshold: 0.35
+  # Placas pequenas (câmera pública) saem com conf baixa — a votação filtra o ruído.
+  conf_threshold: 0.2
 
   # IoU do NMS interno do YOLO.
   iou_threshold: 0.45
