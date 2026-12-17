@@ -41,12 +41,14 @@ class _FastPlateBackend:
         self.model = LicensePlateRecognizer(cfg.fast_plate_model)
 
     def read(self, crop: np.ndarray) -> OcrResult:
-        plates, confs = self.model.run(crop, return_confidence=True)
-        if not len(plates):
+        preds = self.model.run(crop, return_confidence=True)
+        if not preds:
             return OcrResult("", 0.0)
-        text = normalize(plates[0])
-        # confs vem por caractere; usamos a média como confiança da leitura.
-        conf = float(np.mean(confs[0])) if confs is not None else 1.0
+        pred = preds[0]
+        text = normalize(pred.plate)
+        # char_probs vem por caractere; usamos a média como confiança da leitura.
+        probs = getattr(pred, "char_probs", None)
+        conf = float(np.mean(probs)) if probs is not None else 1.0
         return OcrResult(text, conf)
 
 

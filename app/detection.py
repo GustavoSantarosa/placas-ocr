@@ -18,8 +18,15 @@ class Detection:
 
 class PlateDetector:
     def __init__(self, cfg: DetectionConfig):
+        from pathlib import Path
+
         from ultralytics import YOLO  # import tardio: evita carregar torch à toa
 
+        if not Path(cfg.model_path).exists():
+            raise FileNotFoundError(
+                f"Modelo YOLO não encontrado em '{cfg.model_path}'. "
+                "Baixe/treine um modelo de placa (veja o README) ou use o modo Demo."
+            )
         self.cfg = cfg
         self.model = YOLO(cfg.model_path)
 

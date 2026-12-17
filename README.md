@@ -68,6 +68,14 @@ pip install -r requirements.txt
 A detecção usa **Ultralytics YOLO** (yolov8/yolo11) com um modelo `.pt` treinado para
 localizar a *região da placa* no frame. Aponte o caminho em `detection.model_path`.
 
+**Atalho** — baixa um modelo pronto (Apache-2.0, fine-tune no dataset Keremberke):
+
+```bash
+python tools/download_model.py      # -> models/placa_yolo.pt
+```
+A *detecção* da placa é geométrica e funciona em placa BR; o *OCR* (fast-plate-ocr)
+é que cobre o alfabeto Mercosul. Para produção, treine com dados BR (abaixo).
+
 Onde conseguir um:
 
 - **Roboflow Universe** — há vários datasets de placas brasileiras públicos; busque por
@@ -183,6 +191,12 @@ escondida e o servidor costuma exigir `Referer`/`Origin`. Como extrair:
 > O token expira — se parar de abrir, pegue um novo no DevTools.
 
 Limitações: câmeras que usam **WebRTC/MSE** (não HLS) o ffmpeg não abre por esse caminho.
+
+> ⚠️ **A câmera precisa ser adequada para ALPR.** Câmeras panorâmicas de cruzamento
+> (monitoramento urbano) mostram a placa com pouquíssimos pixels — o YOLO acha a região
+> mas o OCR não tem resolução pra ler (sai texto truncado). Para ler placa de verdade,
+> a câmera tem que estar apontada pra via num ângulo fechado, com a placa ocupando
+> altura suficiente (regra prática: caractere ≥ ~20 px). O código funciona; o limite é óptico.
 
 ### HLS (.m3u8) com headers
 
