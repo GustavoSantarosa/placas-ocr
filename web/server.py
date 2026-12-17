@@ -57,6 +57,58 @@ def video_feed():
     return Response(_mjpeg(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
 
+# ---------------- DataHub (token pelo painel) ----------------
+@app.route("/api/datahub", methods=["GET"])
+def api_datahub_get():
+    tok = os.environ.get("DATAHUB_TOKEN", "")
+    masked = (tok[:8] + "…" + tok[-4:]) if len(tok) > 12 else ("" if not tok else "configurado")
+    return jsonify({"enabled": bool(tok), "masked": masked})
+
+
+@app.route("/api/datahub", methods=["POST"])
+def api_datahub_set():
+    """Configura/testa o token do DataHub pelo painel. Guarda em memória (env do
+    processo). Com persist=true, também grava no .env (dado sensível — opt-in)."""
+    data = request.get_json(force=True) or {}
+    token = (data.get("token") or "").strip()
+    if not token:
+        os.environ.pop("DATAHUB_TOKEN", None)
+        return jsonify({"ok": True, "enabled": False, "msg": "token removido"})
+
+    # testa antes de aceitar: consulta uma placa conhecida
+    from app.datahub import DataHubClient
+    client = DataHubClient(token=token)
+    info = client.lookup(data.get("test_plate", "UQZ4F27"))
+    if info.error and info.error.startswith(("HTTP 401", "HTTP 403")):
+        return jsonify({"ok": False,
+                        "error": "token inválido ou sem permissão data:read"}), 400
+    if info.error and info.error.startswith(("HTTP 402", "HTTP 429")):
+        # cota/limite: o token é válido, só esbarrou em limite — aceita mesmo assim
+        pass
+    elif info.error and not info.found:
+        return jsonify({"ok": False, "error": info.error}), 400
+
+    os.environ["DATAHUB_TOKEN"] = token
+    if data.get("persist"):
+        _persist_env("DATAHUB_TOKEN", token)
+    return jsonify({"ok": True, "enabled": True,
+                    "sample": info.resumo() if info.found else None})
+
+
+def _persist_env(key: str, value: str) -> None:
+    env = ROOT / ".env"
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    out, found = [], False
+    for ln in lines:
+        if ln.strip().startswith(f"{key}="):
+            out.append(f"{key}={value}"); found = True
+        else:
+            out.append(ln)
+    if not found:
+        out.append(f"{key}={value}")
+    env.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 # ---------------- API ----------------
 @app.route("/api/state")
 def api_state():

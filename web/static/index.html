@@ -111,6 +111,19 @@
       <input id="conf" type="number" value="0.35" min="0" max="1" step="0.05">
     </fieldset>
 
+    <fieldset>
+      <legend>DataHub (validar placa confirmada)</legend>
+      <div class="hint" style="margin-top:0">Consulta SÓ placas confirmadas (não toda leitura). Chave <code>fdx_</code> do painel do DataHub, permissão data:read.</div>
+      <label>Token (fdx_…) <span id="dhStatus" class="hint"></span></label>
+      <input id="dhToken" type="password" placeholder="fdx_xxxxxxxx_...">
+      <div class="switch">
+        <input type="checkbox" id="dhPersist">
+        <label for="dhPersist" style="margin:0">Salvar no .env (persistir)</label>
+      </div>
+      <button class="btn ghost" id="btnDhSave" style="width:100%;margin-top:10px">Testar e salvar</button>
+      <div class="hint" id="dhMsg"></div>
+    </fieldset>
+
     <div class="switch">
       <input type="checkbox" id="persist">
       <label for="persist" style="margin:0">Salvar JSONL (atenção LGPD)</label>
@@ -206,6 +219,32 @@ $("btnSample").addEventListener("click", async () => {
   const r = await fetch("/api/make_sample", {method:"POST"}).then(r=>r.json());
   $("btnSample").textContent = r.ok ? "Vídeo de teste pronto ✓" : "Falhou";
   setTimeout(()=>$("btnSample").textContent="Gerar vídeo de teste", 2500);
+});
+
+// ---- DataHub token ----
+async function refreshDh(){
+  try{
+    const s = await fetch("/api/datahub").then(r=>r.json());
+    $("dhStatus").textContent = s.enabled ? ("— ✓ ligado ("+s.masked+")") : "— desligado";
+    $("dhStatus").style.color = s.enabled ? "var(--accent)" : "var(--muted)";
+  }catch(e){}
+}
+refreshDh();
+
+$("btnDhSave").addEventListener("click", async () => {
+  const token = $("dhToken").value.trim();
+  $("dhMsg").textContent = "testando...";
+  const r = await fetch("/api/datahub", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ token, persist: $("dhPersist").checked })}).then(r=>r.json());
+  if(r.ok){
+    $("dhMsg").textContent = r.enabled ? ("✓ ligado" + (r.sample ? " — ex.: "+r.sample : "")) : "removido";
+    $("dhMsg").style.color = "var(--accent)";
+    $("dhToken").value = "";
+  } else {
+    $("dhMsg").textContent = "✗ " + r.error;
+    $("dhMsg").style.color = "var(--danger)";
+  }
+  refreshDh();
 });
 
 $("btnTest").addEventListener("click", async () => {
