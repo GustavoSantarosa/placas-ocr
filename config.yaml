@@ -1,0 +1,74 @@
+# ============================================================
+# Configuração da PoC de ALPR (placas brasileiras)
+# ============================================================
+
+source:
+  # Tipo da fonte: "file" | "rtsp" | "hls"
+  type: file
+
+  # Caminho ou URL conforme o tipo:
+  #   file -> caminho local do .mp4
+  #   rtsp -> rtsp://usuario:senha@host:554/stream
+  #   hls  -> https://.../playlist.m3u8
+  uri: samples/exemplo.mp4
+
+  # Headers HTTP (só usados em HLS/stream que exige Referer/Origin).
+  headers:
+    Referer: ""
+    Origin: ""
+    User-Agent: "Mozilla/5.0"
+
+  # Amostragem: quantos frames por segundo processar.
+  fps: 2
+
+  # Reconexão automática quando o stream cai (rtsp/hls).
+  reconnect:
+    enabled: true
+    max_retries: 0        # 0 = infinito
+    backoff_seconds: 3
+
+detection:
+  # Caminho do modelo YOLO (.pt) treinado para localizar placas.
+  # Veja o README para onde baixar/treinar.
+  model_path: models/placa_yolo.pt
+
+  # Confiança mínima da detecção da placa.
+  conf_threshold: 0.35
+
+  # IoU do NMS interno do YOLO.
+  iou_threshold: 0.45
+
+  # Classe da placa no modelo (ajuste conforme o dataset; -1 = qualquer).
+  plate_class_id: -1
+
+ocr:
+  # Backend: "fast_plate" (padrão) | "paddle"
+  backend: fast_plate
+
+  # Modelo do fast-plate-ocr (hub oficial). Mercosul + placas BR.
+  fast_plate_model: cct-xs-v1-global-model
+
+  # Confiança mínima média do OCR para aceitar a leitura.
+  conf_threshold: 0.5
+
+tracking:
+  # IoU mínimo para considerar que a bbox é o mesmo veículo entre frames.
+  iou_match: 0.3
+
+  # Frames sem aparecer antes de descartar um track.
+  max_age: 5
+
+voting:
+  # Nº mínimo de leituras iguais num track para confirmar a placa.
+  min_votes: 3
+
+output:
+  # Persistência DESLIGADA por padrão (ponto de atenção de LGPD — ver README).
+  persist: false
+
+  # Arquivo JSON (uma linha por placa confirmada) quando persist=true.
+  json_path: output/placas.jsonl
+
+debug:
+  # Mostra janela com as bounding boxes (modo "só detecção" ou durante o pipeline).
+  show_window: false

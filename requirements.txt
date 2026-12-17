@@ -1,0 +1,17 @@
+# --- Núcleo da PoC ---
+opencv-python>=4.9
+numpy>=1.26
+PyYAML>=6.0
+
+# --- Detecção (YOLO) ---
+# Puxa torch/torchvision como dependência.
+ultralytics>=8.2
+
+# --- OCR ---
+# Escolha padrão: leve, rápido e treinado em placas.
+fast-plate-ocr>=1.0
+
+# --- OCR alternativo (opcional) ---
+# Descomente para usar o backend PaddleOCR (ver README).
+# paddleocr>=2.7
+# paddlepaddle>=2.6

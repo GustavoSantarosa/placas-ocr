@@ -1,0 +1,22 @@
+"""Desenho das bounding boxes (modo detecção e janela de debug)."""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+
+def draw_detections(image: np.ndarray, detections, label: str | None = None) -> np.ndarray:
+    out = image.copy()
+    for det in detections:
+        x1, y1, x2, y2 = det.bbox
+        cv2.rectangle(out, (x1, y1), (x2, y2), (0, 255, 0), 2)
+        txt = label or f"placa {det.conf:.2f}"
+        cv2.putText(out, txt, (x1, max(0, y1 - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+    return out
+
+
+def show(image: np.ndarray, window: str = "placas-ocr") -> bool:
+    """Mostra o frame. Retorna False se o usuário apertou 'q'."""
+    cv2.imshow(window, image)
+    return (cv2.waitKey(1) & 0xFF) != ord("q")
