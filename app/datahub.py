@@ -16,7 +16,8 @@ import re
 import urllib.request
 from dataclasses import dataclass
 
-BASE_URL = os.environ.get("DATAHUB_BASE_URL", "https://datahub.falcon-server.com.br")
+# Endpoint real da API do DataHub (o host datahub.* é só o front e dá 404 na API).
+BASE_URL = os.environ.get("DATAHUB_BASE_URL", "https://beta.falcon-server.com.br:8443/data-hub")
 _PLATE = re.compile(r"[^A-Z0-9]")
 
 
