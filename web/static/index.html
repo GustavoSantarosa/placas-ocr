@@ -99,7 +99,7 @@
     </fieldset>
 
     <div class="row">
-      <div><label>FPS</label><input id="fps" type="number" value="4" min="1" step="1"></div>
+      <div><label>FPS (máx 10)</label><input id="fps" type="number" value="4" min="1" max="10" step="1"></div>
       <div><label>Votos</label><input id="votes" type="number" value="2" min="1" step="1"></div>
     </div>
 
@@ -274,23 +274,52 @@ $("btnStart").addEventListener("click", async () => {
   };
   const r = await fetch("/api/start", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r=>r.json());
   if(!r.ok){ showErr(r.error); return; }
-  // (re)liga o stream
   $("videoPh").style.display = "none";
-  let img = $("videoWrap").querySelector("img");
-  if(!img){ img = document.createElement("img"); $("videoWrap").appendChild(img); }
-  img.src = "/video_feed?ts=" + Date.now();
+  startFrameLoop();
 });
 
 $("btnStop").addEventListener("click", async () => {
   await fetch("/api/stop", {method:"POST"});
 });
 
+// ---- vídeo por polling de frames (sem MJPEG, que vaza memória) ----
+let frameTimer = null, frameBusy = false;
+function startFrameLoop(){
+  if(frameTimer) return;              // já rodando — não duplica
+  let img = $("videoWrap").querySelector("img");
+  if(!img){ img = document.createElement("img"); $("videoWrap").appendChild(img); }
+  const tick = async () => {
+    if(frameBusy) return;             // não empilha requisições
+    frameBusy = true;
+    try{
+      const r = await fetch("/frame.jpg?ts=" + Date.now());
+      if(r.ok){
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const old = img.src;
+        img.onload = () => { if(old.startsWith("blob:")) URL.revokeObjectURL(old); };
+        img.src = url;                // libera o blob anterior ao carregar o novo
+      }
+    }catch(e){}
+    frameBusy = false;
+  };
+  frameTimer = setInterval(tick, 150); // ~6-7 fps, suave e leve
+  tick();
+}
+function stopFrameLoop(){
+  if(frameTimer){ clearInterval(frameTimer); frameTimer = null; }
+}
+
 function showErr(msg){
   $("errBox").textContent = "Erro: " + msg;
   $("errBox").style.display = "block";
 }
 
+let polling = false;
+let lastCandJson = "", lastPlateJson = "";
 async function poll(){
+  if(polling) return;         // não empilha se o servidor estiver lento
+  polling = true;
   try{
     const s = await fetch("/api/state").then(r=>r.json());
     $("statusDot").className = "dot" + (s.error ? " err" : s.running ? " on" : "");
@@ -299,7 +328,15 @@ async function poll(){
     $("stSource").textContent = s.source_uri || "—";
     $("stCount").textContent = s.plates.length;
     if(s.error) showErr(s.error);
+    if(!s.running) stopFrameLoop();   // processamento parou -> para de buscar frames
 
+    const candJson = JSON.stringify(s.candidates||[]);
+    const plateJson = JSON.stringify(s.plates||[]);
+    const candChanged = candJson !== lastCandJson;
+    const plateChanged = plateJson !== lastPlateJson;
+    lastCandJson = candJson; lastPlateJson = plateJson;
+
+    if(candChanged){
     const cb = $("candRows");
     const cands = s.candidates || [];
     if(cands.length === 0){
@@ -313,7 +350,9 @@ async function poll(){
           <td>${c.track_id}</td>
         </tr>`).join("");
     }
+    }  // fim if(candChanged)
 
+    if(plateChanged){
     const tb = $("plateRows");
     if(s.plates.length === 0){
       tb.innerHTML = '<tr><td colspan="5" class="hint">nenhuma ainda</td></tr>';
@@ -332,9 +371,11 @@ async function poll(){
         </tr>`;
       }).join("");
     }
+    }  // fim if(plateChanged)
   }catch(e){ /* servidor reiniciando */ }
+  finally{ polling = false; }
 }
-setInterval(poll, 800); poll();
+setInterval(poll, 1200); poll();
 </script>
 </body>
 </html>

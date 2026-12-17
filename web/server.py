@@ -57,6 +57,17 @@ def video_feed():
     return Response(_mjpeg(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
 
+@app.route("/frame.jpg")
+def frame_jpg():
+    """Último frame como JPEG único (sem stream). O front faz polling disto —
+    não deixa conexão presa nem acumula memória como o MJPEG numa <img>."""
+    jpeg = runner.latest_jpeg()
+    if jpeg is None:
+        return Response(b"", status=204)
+    return Response(jpeg, mimetype="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
 # ---------------- DataHub (token pelo painel) ----------------
 @app.route("/api/datahub", methods=["GET"])
 def api_datahub_get():
@@ -127,7 +138,8 @@ def api_start():
     if src.get("uri"):
         cfg.source.uri = src["uri"]
     if src.get("fps"):
-        cfg.source.fps = float(src["fps"])
+        # teto de 10 fps: acima disso o YOLO satura a CPU e trava o painel
+        cfg.source.fps = max(1.0, min(10.0, float(src["fps"])))
     headers = src.get("headers") or {}
     cfg.source.headers = {k: v for k, v in headers.items() if v}
 

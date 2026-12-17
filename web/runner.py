@@ -156,6 +156,13 @@ class PipelineRunner:
 
                 tracker.age_out()
 
+                # poda o contador global p/ não crescer sem limite em sessão longa:
+                # placas já confirmadas ou com 1 voto só não precisam ficar guardadas.
+                if len(global_votes) > 4000:
+                    for k in [k for k, v in global_votes.items()
+                              if v < cfg.voting.min_votes or k in self._seen]:
+                        del global_votes[k]
+
                 # candidatas provisórias (o que está sendo lido agora, antes de confirmar)
                 from app.validation import plate_kind
                 cands = [
