@@ -160,14 +160,42 @@
     </div>
 
     <div class="panel" style="margin-top:16px">
-      <h2>Placas confirmadas</h2>
-      <table>
+      <div style="display:flex;align-items:center;gap:12px">
+        <h2 style="margin:0">Placas confirmadas</h2>
+        <button class="btn ghost" id="btnHistory" style="margin-left:auto;padding:6px 12px;font-size:13px">
+          📒 Histórico (<span id="histCount">0</span>)
+        </button>
+      </div>
+      <table style="margin-top:12px">
         <thead><tr><th>Placa</th><th>Tipo</th><th>Veículo (DataHub)</th><th>Conf.</th><th>t</th></tr></thead>
         <tbody id="plateRows"><tr><td colspan="5" class="hint">nenhuma ainda</td></tr></tbody>
       </table>
     </div>
   </section>
 </main>
+
+<!-- MODAL HISTÓRICO -->
+<div id="histModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;align-items:center;justify-content:center">
+  <div class="panel" style="width:min(820px,94vw);max-height:88vh;display:flex;flex-direction:column">
+    <div style="display:flex;align-items:center;gap:10px">
+      <h2 style="margin:0">Histórico de placas</h2>
+      <button class="btn ghost" id="btnHistClear" style="margin-left:auto;padding:6px 10px;font-size:12px">Limpar</button>
+      <button class="btn ghost" id="btnHistClose" style="padding:6px 12px;font-size:14px">✕</button>
+    </div>
+    <input id="histSearch" placeholder="buscar placa ou veículo..." style="margin:12px 0">
+    <div style="overflow:auto;flex:1">
+      <table>
+        <thead><tr><th>Foto</th><th>Placa</th><th>Tipo</th><th>Veículo (DataHub)</th><th>Quando</th></tr></thead>
+        <tbody id="histRows"><tr><td colspan="5" class="hint">—</td></tr></tbody>
+      </table>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
+      <button class="btn ghost" id="histPrev" style="padding:6px 12px">‹ Anterior</button>
+      <span class="hint" id="histPageInfo" style="flex:1;text-align:center"></span>
+      <button class="btn ghost" id="histNext" style="padding:6px 12px">Próxima ›</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -237,8 +265,11 @@ $("btnDhSave").addEventListener("click", async () => {
   const r = await fetch("/api/datahub", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({ token, persist: $("dhPersist").checked })}).then(r=>r.json());
   if(r.ok){
-    $("dhMsg").textContent = r.enabled ? ("✓ ligado" + (r.sample ? " — ex.: "+r.sample : "")) : "removido";
-    $("dhMsg").style.color = "var(--accent)";
+    let txt = r.enabled ? "✓ ligado" : "removido";
+    if(r.sample) txt += " — ex.: "+r.sample;
+    else if(r.warn) txt += " — ⚠ "+r.warn;
+    $("dhMsg").textContent = txt;
+    $("dhMsg").style.color = r.warn ? "var(--accent2)" : "var(--accent)";
     $("dhToken").value = "";
   } else {
     $("dhMsg").textContent = "✗ " + r.error;
@@ -315,6 +346,55 @@ function showErr(msg){
   $("errBox").style.display = "block";
 }
 
+// ---- histórico (modal paginado) ----
+let histPage = 1, histQuery = "";
+function fmtWhen(iso){
+  if(!iso) return "";
+  try{ return new Date(iso).toLocaleString("pt-BR"); }catch(e){ return iso; }
+}
+async function loadHistory(){
+  const r = await fetch(`/api/history?page=${histPage}&per_page=20&q=${encodeURIComponent(histQuery)}`).then(r=>r.json());
+  histPage = r.page;
+  const tb = $("histRows");
+  if(!r.items.length){
+    tb.innerHTML = '<tr><td colspan="5" class="hint">nada aqui</td></tr>';
+  } else {
+    tb.innerHTML = r.items.map(p => {
+      let veic = '<span class="hint">—</span>';
+      if(p.existe === true)  veic = (p.roubo ? '🚨 ' : '') + (p.veiculo || 'existe');
+      else if(p.existe === false) veic = '<span style="color:var(--danger)">não encontrada</span>';
+      const foto = p.frame_url
+        ? `<a href="${p.frame_url}" target="_blank"><img src="${p.frame_url}" style="width:72px;height:44px;object-fit:cover;border-radius:4px;border:1px solid var(--line)"></a>`
+        : '<span class="hint">—</span>';
+      return `<tr>
+        <td>${foto}</td>
+        <td class="plate">${p.plate}</td>
+        <td><span class="tag ${p.kind||''}">${p.kind||'?'}</span></td>
+        <td>${veic}</td>
+        <td class="hint">${fmtWhen(p.detected_at)}</td>
+      </tr>`;
+    }).join("");
+  }
+  $("histPageInfo").textContent = `página ${r.page} de ${r.pages} · ${r.total} placa(s)`;
+  $("histPrev").disabled = r.page <= 1;
+  $("histNext").disabled = r.page >= r.pages;
+}
+$("btnHistory").addEventListener("click", () => { histPage=1; $("histModal").style.display="flex"; loadHistory(); });
+$("btnHistClose").addEventListener("click", () => { $("histModal").style.display="none"; });
+$("histModal").addEventListener("click", e => { if(e.target.id==="histModal") $("histModal").style.display="none"; });
+$("histPrev").addEventListener("click", () => { histPage--; loadHistory(); });
+$("histNext").addEventListener("click", () => { histPage++; loadHistory(); });
+let histSearchTimer=null;
+$("histSearch").addEventListener("input", e => {
+  clearTimeout(histSearchTimer);
+  histSearchTimer = setTimeout(() => { histQuery=e.target.value; histPage=1; loadHistory(); }, 300);
+});
+$("btnHistClear").addEventListener("click", async () => {
+  if(!confirm("Apagar todo o histórico de placas?")) return;
+  await fetch("/api/history/clear", {method:"POST"});
+  loadHistory();
+});
+
 let polling = false;
 let lastCandJson = "", lastPlateJson = "";
 async function poll(){
@@ -327,6 +407,7 @@ async function poll(){
     $("stFrames").textContent = s.frames_processed;
     $("stSource").textContent = s.source_uri || "—";
     $("stCount").textContent = s.plates.length;
+    $("histCount").textContent = s.history_total || 0;
     if(s.error) showErr(s.error);
     if(!s.running) stopFrameLoop();   // processamento parou -> para de buscar frames
 
@@ -335,6 +416,11 @@ async function poll(){
     const candChanged = candJson !== lastCandJson;
     const plateChanged = plateJson !== lastPlateJson;
     lastCandJson = candJson; lastPlateJson = plateJson;
+
+    // modal aberto na 1ª página sem busca: reflete placas novas na hora
+    if(plateChanged && $("histModal").style.display==="flex" && histPage===1 && !histQuery){
+      loadHistory();
+    }
 
     if(candChanged){
     const cb = $("candRows");

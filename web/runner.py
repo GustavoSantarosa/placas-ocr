@@ -9,12 +9,14 @@ Reaproveita os módulos da PoC (app/*). O modo 'demo' usa o DemoDetector (sem YO
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 import cv2
 
@@ -36,6 +38,7 @@ class PlateHit:
     veiculo: str = ""          # resumo do DataHub (marca/modelo/ano/cor)
     existe: bool | None = None  # None=não consultado, True/False=resultado DataHub
     roubo: bool = False
+    frame_url: str = ""        # caminho servido da imagem do veículo no momento
 
 
 @dataclass
@@ -60,6 +63,21 @@ class PipelineRunner:
         self._seen: set[str] = set()
         self._plates: deque = deque(maxlen=500)
         self._candidates: list = []   # leituras provisórias (track ativo)
+        # histórico PERSISTENTE — acumula entre execuções e sobrevive a reinícios
+        self._history: deque = deque(maxlen=5000)
+        self._history_path = Path("output/historico.jsonl")
+        self._load_history()
+
+    def _load_history(self) -> None:
+        if not self._history_path.exists():
+            return
+        try:
+            for line in self._history_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line:
+                    self._history.append(json.loads(line))
+        except Exception:  # noqa: BLE001 — histórico corrompido não derruba o painel
+            pass
 
     # ---------------- estado / acesso thread-safe ----------------
     def snapshot(self) -> dict:
@@ -75,6 +93,7 @@ class PipelineRunner:
                 "plates": [p.__dict__ for p in self._plates],
                 "candidates": self._candidates,
                 "datahub_enabled": bool(os.environ.get("DATAHUB_TOKEN")),
+                "history_total": len(self._history),
             }
 
     def latest_jpeg(self) -> bytes | None:
@@ -152,7 +171,8 @@ class PipelineRunner:
                         global_votes[reading] += 1
                         if (global_votes[reading] >= cfg.voting.min_votes
                                 and reading not in self._seen):
-                            self._record(reading, frame.timestamp, det.conf, -1)
+                            self._record(reading, frame.timestamp, det.conf, -1,
+                                         image=frame.image, bbox=det.bbox)
 
                 tracker.age_out()
 
@@ -186,7 +206,8 @@ class PipelineRunner:
                 self._state.running = False
                 self._state.error = f"{type(exc).__name__}: {exc}"
 
-    def _record(self, plate: str, video_ts: float, conf: float, track_id: int) -> None:
+    def _record(self, plate: str, video_ts: float, conf: float, track_id: int,
+                image=None, bbox=None) -> None:
         from app.validation import plate_kind
 
         # dedup por placa (confirmação global) — reserva ANTES de consultar o DataHub
@@ -204,6 +225,11 @@ class PipelineRunner:
             roubo = info.indicios_roubo
             veiculo = info.resumo()
 
+        # Salva o frame do veículo SÓ quando o DataHub confirma que existe.
+        frame_url = ""
+        if existe is True and image is not None:
+            frame_url = self._save_frame(plate, image, bbox)
+
         hit = PlateHit(
             plate=plate,
             kind=plate_kind(plate),
@@ -214,6 +240,72 @@ class PipelineRunner:
             veiculo=veiculo,
             existe=existe,
             roubo=roubo,
+            frame_url=frame_url,
         )
         with self._lock:
-            self._plates.appendleft(hit)
+            self._plates.appendleft(hit)   # lista da sessão mostra toda confirmação
+
+        # HISTÓRICO: só guarda placa que o DataHub CONFIRMOU existir (existe==True).
+        # existe==False por timeout/rede NÃO entra (não é "não existe", é "não perguntei").
+        if existe is True:
+            rec = hit.__dict__.copy()
+            with self._lock:
+                self._history.appendleft(rec)
+            self._persist_history(rec)
+
+    def _save_frame(self, plate: str, image, bbox) -> str:
+        """Salva o frame com a placa destacada em output/frames/. Retorna o
+        caminho servido (/frames/<arquivo>). Falha silenciosa -> ''."""
+        try:
+            import cv2
+            from datetime import datetime as _dt
+            out_dir = Path("output/frames")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            img = image.copy()
+            if bbox:
+                x1, y1, x2, y2 = bbox
+                cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                cv2.putText(img, plate, (x1, max(14, y1 - 6)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+            stamp = _dt.now().strftime("%Y%m%d_%H%M%S")
+            fname = f"{plate}_{stamp}.jpg"
+            cv2.imwrite(str(out_dir / fname), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            return f"/frames/{fname}"
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _persist_history(self, rec: dict) -> None:
+        """Append no JSONL do histórico (sobrevive a reinícios). Falha silenciosa."""
+        try:
+            self._history_path.parent.mkdir(parents=True, exist_ok=True)
+            with self._history_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def history(self, page: int = 1, per_page: int = 20, query: str = "") -> dict:
+        """Histórico paginado, com busca por placa/veículo. Mais recentes primeiro."""
+        q = (query or "").strip().upper()
+        with self._lock:
+            items = list(self._history)
+        if q:
+            items = [r for r in items
+                     if q in r.get("plate", "").upper()
+                     or q in (r.get("veiculo", "") or "").upper()]
+        total = len(items)
+        per_page = max(1, min(100, per_page))
+        pages = max(1, (total + per_page - 1) // per_page)
+        page = max(1, min(pages, page))
+        start = (page - 1) * per_page
+        return {
+            "items": items[start:start + per_page],
+            "page": page, "pages": pages, "total": total, "per_page": per_page,
+        }
+
+    def clear_history(self) -> None:
+        with self._lock:
+            self._history.clear()
+        try:
+            self._history_path.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass

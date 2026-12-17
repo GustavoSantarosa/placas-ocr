@@ -68,6 +68,27 @@ def frame_jpg():
                     headers={"Cache-Control": "no-store"})
 
 
+@app.route("/frames/<path:fname>")
+def frames_file(fname):
+    """Serve as imagens de veículos salvas (output/frames/)."""
+    return send_from_directory(str(ROOT / "output" / "frames"), fname)
+
+
+# ---------------- histórico de placas ----------------
+@app.route("/api/history")
+def api_history():
+    page = int(request.args.get("page", 1))
+    per_page = int(request.args.get("per_page", 20))
+    query = request.args.get("q", "")
+    return jsonify(runner.history(page=page, per_page=per_page, query=query))
+
+
+@app.route("/api/history/clear", methods=["POST"])
+def api_history_clear():
+    runner.clear_history()
+    return jsonify({"ok": True})
+
+
 # ---------------- DataHub (token pelo painel) ----------------
 @app.route("/api/datahub", methods=["GET"])
 def api_datahub_get():
@@ -86,24 +107,26 @@ def api_datahub_set():
         os.environ.pop("DATAHUB_TOKEN", None)
         return jsonify({"ok": True, "enabled": False, "msg": "token removido"})
 
-    # testa antes de aceitar: consulta uma placa conhecida
+    # testa antes de aceitar: consulta uma placa conhecida (timeout maior p/ não
+    # falhar à toa quando o pipeline está rodando e a rede está ocupada).
     from app.datahub import DataHubClient
-    client = DataHubClient(token=token)
+    client = DataHubClient(token=token, timeout=15.0)
     info = client.lookup(data.get("test_plate", "UQZ4F27"))
+
     if info.error and info.error.startswith(("HTTP 401", "HTTP 403")):
         return jsonify({"ok": False,
                         "error": "token inválido ou sem permissão data:read"}), 400
-    if info.error and info.error.startswith(("HTTP 402", "HTTP 429")):
-        # cota/limite: o token é válido, só esbarrou em limite — aceita mesmo assim
-        pass
-    elif info.error and not info.found:
-        return jsonify({"ok": False, "error": info.error}), 400
 
+    # salva o token; só rejeita em erro claro de auth (acima).
     os.environ["DATAHUB_TOKEN"] = token
     if data.get("persist"):
         _persist_env("DATAHUB_TOKEN", token)
-    return jsonify({"ok": True, "enabled": True,
-                    "sample": info.resumo() if info.found else None})
+
+    if info.found:
+        return jsonify({"ok": True, "enabled": True, "sample": info.resumo()})
+    # timeout/cota/rede: aceitou o token, mas não validou o retorno agora
+    return jsonify({"ok": True, "enabled": True, "sample": None,
+                    "warn": f"salvo, mas não validei agora ({info.error})"})
 
 
 def _persist_env(key: str, value: str) -> None:
