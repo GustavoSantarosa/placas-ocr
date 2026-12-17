@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>placas-ocr — painel</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --line:#272b36; --ink:#e6e9ef;
+    --muted:#9aa3b2; --accent:#22c55e; --accent2:#3b82f6; --danger:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+  header h1{font-size:17px;margin:0;font-weight:650}
+  .dot{width:9px;height:9px;border-radius:50%;background:#555;display:inline-block}
+  .dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  .dot.err{background:var(--danger)}
+  main{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px;max-width:1200px;margin:0 auto}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 12px}
+  label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+  input,select{width:100%;padding:8px 10px;background:#0d1016;border:1px solid var(--line);border-radius:8px;color:var(--ink);font-size:14px}
+  .row{display:flex;gap:8px}
+  .row>*{flex:1}
+  .btn{border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer;font-size:14px}
+  .btn.primary{background:var(--accent);color:#06240f}
+  .btn.stop{background:var(--danger);color:#fff}
+  .btn.ghost{background:#20242e;color:var(--ink);border:1px solid var(--line)}
+  .btns{display:flex;gap:8px;margin-top:16px}
+  .btns .btn{flex:1}
+  .hint{font-size:11px;color:var(--muted);margin-top:6px}
+  .video-wrap{background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--line);aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
+  .video-wrap img{width:100%;height:100%;object-fit:contain}
+  .video-wrap .ph{color:var(--muted);font-size:14px;text-align:center;padding:20px}
+  .stats{display:flex;gap:18px;margin:12px 2px;color:var(--muted);font-size:13px}
+  .stats b{color:var(--ink)}
+  table{width:100%;border-collapse:collapse;margin-top:6px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);font-size:13px}
+  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase}
+  .plate{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;letter-spacing:.06em}
+  .tag{font-size:11px;padding:2px 7px;border-radius:999px;background:#20242e;color:var(--muted)}
+  .tag.mercosul{background:#132a4a;color:#8ec1ff}
+  .tag.antigo{background:#2a2413;color:#ffdf8e}
+  .err-box{background:#2a1416;border:1px solid var(--danger);color:#ffb4b4;padding:10px;border-radius:8px;margin-top:12px;font-size:13px;display:none}
+  fieldset{border:1px solid var(--line);border-radius:8px;padding:8px 12px 12px;margin:14px 0 0}
+  legend{font-size:11px;color:var(--muted);padding:0 6px}
+  .switch{display:flex;align-items:center;gap:8px;margin-top:12px}
+  .switch input{width:auto}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="statusDot"></span>
+  <h1>placas-ocr · painel</h1>
+  <span id="statusText" class="hint" style="margin-left:auto"></span>
+</header>
+
+<main>
+  <!-- CONTROLES -->
+  <section class="panel">
+    <h2>Fonte</h2>
+
+    <label>Modo</label>
+    <select id="mode">
+      <option value="demo">Demo (sem YOLO/OCR)</option>
+      <option value="full">Completo (YOLO + OCR)</option>
+    </select>
+    <div class="hint">Demo usa visão clássica no vídeo sintético. Completo precisa de modelo de placa.</div>
+
+    <label>Tipo</label>
+    <select id="srcType">
+      <option value="file">Arquivo (.mp4)</option>
+      <option value="rtsp">RTSP</option>
+      <option value="hls">HLS (.m3u8)</option>
+    </select>
+
+    <label>URL / caminho</label>
+    <input id="srcUri" value="samples/exemplo.mp4" placeholder="samples/exemplo.mp4">
+    <button class="btn ghost" id="btnSample" style="width:100%;margin-top:8px">Gerar vídeo de teste</button>
+
+    <fieldset id="headersBox" style="display:none">
+      <legend>Headers (HLS)</legend>
+      <label>Referer</label><input id="hdrReferer" placeholder="https://servicesecurity.com.br/">
+      <label>Origin</label><input id="hdrOrigin" placeholder="https://servicesecurity.com.br">
+      <label>User-Agent</label><input id="hdrUA" value="Mozilla/5.0">
+      <button class="btn ghost" id="btnTest" style="width:100%;margin-top:10px">Testar conexão</button>
+      <div class="hint" id="testMsg"></div>
+    </fieldset>
+
+    <div class="row">
+      <div><label>FPS</label><input id="fps" type="number" value="2" min="1" step="1"></div>
+      <div><label>Votos</label><input id="votes" type="number" value="3" min="1" step="1"></div>
+    </div>
+
+    <fieldset id="fullBox" style="display:none">
+      <legend>Detecção (modo completo)</legend>
+      <label>Modelo YOLO (.pt)</label>
+      <input id="model" value="models/placa_yolo.pt">
+      <label>Confiança mínima</label>
+      <input id="conf" type="number" value="0.35" min="0" max="1" step="0.05">
+    </fieldset>
+
+    <div class="switch">
+      <input type="checkbox" id="persist">
+      <label for="persist" style="margin:0">Salvar JSONL (atenção LGPD)</label>
+    </div>
+
+    <div class="btns">
+      <button class="btn primary" id="btnStart">Iniciar</button>
+      <button class="btn stop" id="btnStop">Parar</button>
+    </div>
+    <div class="err-box" id="errBox"></div>
+  </section>
+
+  <!-- VÍDEO + PLACAS -->
+  <section>
+    <div class="panel">
+      <h2>Vídeo</h2>
+      <div class="video-wrap" id="videoWrap">
+        <div class="ph" id="videoPh">Clique em <b>Iniciar</b> para ver o vídeo com as detecções.</div>
+      </div>
+      <div class="stats">
+        <span>Frames: <b id="stFrames">0</b></span>
+        <span>Fonte: <b id="stSource">—</b></span>
+        <span>Placas: <b id="stCount">0</b></span>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h2>Placas confirmadas</h2>
+      <table>
+        <thead><tr><th>Placa</th><th>Tipo</th><th>t (vídeo)</th><th>Conf.</th><th>Track</th></tr></thead>
+        <tbody id="plateRows"><tr><td colspan="5" class="hint">nenhuma ainda</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+$("srcType").addEventListener("change", e => {
+  $("headersBox").style.display = e.target.value === "hls" ? "block" : "none";
+});
+$("mode").addEventListener("change", e => {
+  $("fullBox").style.display = e.target.value === "full" ? "block" : "none";
+});
+
+$("btnSample").addEventListener("click", async () => {
+  $("btnSample").textContent = "Gerando...";
+  const r = await fetch("/api/make_sample", {method:"POST"}).then(r=>r.json());
+  $("btnSample").textContent = r.ok ? "Vídeo de teste pronto ✓" : "Falhou";
+  setTimeout(()=>$("btnSample").textContent="Gerar vídeo de teste", 2500);
+});
+
+$("btnTest").addEventListener("click", async () => {
+  $("testMsg").textContent = "testando...";
+  const body = { source: {
+    type: $("srcType").value, uri: $("srcUri").value,
+    headers: { Referer: $("hdrReferer").value, Origin: $("hdrOrigin").value, "User-Agent": $("hdrUA").value }
+  }};
+  const r = await fetch("/api/test_source", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r=>r.json());
+  $("testMsg").textContent = r.ok ? ("✓ conectou — " + r.resolution) : ("✗ " + r.error);
+  $("testMsg").style.color = r.ok ? "var(--accent)" : "var(--danger)";
+});
+
+$("btnStart").addEventListener("click", async () => {
+  $("errBox").style.display = "none";
+  const body = {
+    mode: $("mode").value,
+    persist: $("persist").checked,
+    source: {
+      type: $("srcType").value,
+      uri: $("srcUri").value,
+      fps: $("fps").value,
+      headers: { Referer: $("hdrReferer").value, Origin: $("hdrOrigin").value, "User-Agent": $("hdrUA").value }
+    },
+    detection: { model_path: $("model").value, conf_threshold: $("conf").value },
+    voting: { min_votes: $("votes").value }
+  };
+  const r = await fetch("/api/start", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r=>r.json());
+  if(!r.ok){ showErr(r.error); return; }
+  // (re)liga o stream
+  $("videoPh").style.display = "none";
+  let img = $("videoWrap").querySelector("img");
+  if(!img){ img = document.createElement("img"); $("videoWrap").appendChild(img); }
+  img.src = "/video_feed?ts=" + Date.now();
+});
+
+$("btnStop").addEventListener("click", async () => {
+  await fetch("/api/stop", {method:"POST"});
+});
+
+function showErr(msg){
+  $("errBox").textContent = "Erro: " + msg;
+  $("errBox").style.display = "block";
+}
+
+async function poll(){
+  try{
+    const s = await fetch("/api/state").then(r=>r.json());
+    $("statusDot").className = "dot" + (s.error ? " err" : s.running ? " on" : "");
+    $("statusText").textContent = s.error ? "erro" : s.running ? "rodando ("+s.mode+")" : "parado";
+    $("stFrames").textContent = s.frames_processed;
+    $("stSource").textContent = s.source_uri || "—";
+    $("stCount").textContent = s.plates.length;
+    if(s.error) showErr(s.error);
+
+    const tb = $("plateRows");
+    if(s.plates.length === 0){
+      tb.innerHTML = '<tr><td colspan="5" class="hint">nenhuma ainda</td></tr>';
+    } else {
+      tb.innerHTML = s.plates.map(p => `
+        <tr>
+          <td class="plate">${p.plate}</td>
+          <td><span class="tag ${p.kind||''}">${p.kind||'?'}</span></td>
+          <td>${p.video_ts}s</td>
+          <td>${p.confidence}</td>
+          <td>${p.track_id}</td>
+        </tr>`).join("");
+    }
+  }catch(e){ /* servidor reiniciando */ }
+}
+setInterval(poll, 800); poll();
+</script>
+</body>
+</html>

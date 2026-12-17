@@ -3,6 +3,9 @@ opencv-python>=4.9
 numpy>=1.26
 PyYAML>=6.0
 
+# --- Painel web ---
+Flask>=3.0
+
 # --- Detecção (YOLO) ---
 # Puxa torch/torchvision como dependência.
 ultralytics>=8.2

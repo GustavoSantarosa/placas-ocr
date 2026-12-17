@@ -26,6 +26,10 @@ placas-ocr/
 │   ├── draw.py             # bounding boxes / janela de debug
 │   ├── pipeline.py         # orquestra tudo
 │   └── testdata.py         # gera .mp4 sintético p/ teste
+├── web/                    # painel web (Flask)
+│   ├── server.py           # servidor + streaming MJPEG + API
+│   ├── runner.py           # roda o pipeline em thread, expõe frame/placas
+│   └── static/index.html   # página única (controles + vídeo + lista)
 ├── tools/make_sample.py    # gera samples/exemplo.mp4
 ├── tests/                  # pytest (validação, IoU, votação, captura)
 ├── models/                 # modelo YOLO .pt (não versionado)
@@ -144,6 +148,41 @@ source:
 ```bash
 python main.py
 ```
+
+### Painel web (sem terminal) 🖥️
+
+Em vez de rodar comandos, use o painel:
+
+```bash
+python -m web.server            # abre em http://127.0.0.1:5000
+```
+
+No navegador você escolhe a fonte (arquivo/RTSP/HLS), ajusta config, clica **Iniciar**
+e vê o vídeo com as bounding boxes ao vivo + a lista de placas confirmadas. Botão
+**Gerar vídeo de teste** cria o `samples/exemplo.mp4`. Para HLS há um **Testar conexão**
+que valida URL+headers antes de iniciar.
+
+Modos no painel:
+- **Demo** — visão clássica, sem YOLO/OCR (só pra ver captura/janela).
+- **Completo** — YOLO + OCR de verdade (precisa de `models/placa_yolo.pt`).
+
+### Câmeras públicas (HLS de prefeitura etc.)
+
+Muitos sites de câmera pública tocam o vídeo com `<video src="blob:...">`. O `blob:`
+**não** é a URL do stream — é um objeto do navegador. A URL real (um `.m3u8`) está
+escondida e o servidor costuma exigir `Referer`/`Origin`. Como extrair:
+
+1. Abra a página da câmera, **F12 → aba Rede/Network**, filtre por `m3u8`.
+2. Clique na câmera; copie a URL `.m3u8` que aparecer (inclui o token, ex.: `?tkn=...`).
+3. Nessa requisição, copie também os headers **Referer** e **Origin**.
+4. No painel: tipo **HLS**, cole a URL, preencha Referer/Origin, **Testar conexão**, **Iniciar**.
+
+> Exemplo real que funciona (câmeras de Ourinhos/SP):
+> URL `https://ipservice.aovivonanet.com.br:4433/hls/<camera>/0/index.m3u8?tkn=<token>`
+> com `Referer: https://servicesecurity.com.br/` e `Origin: https://servicesecurity.com.br`.
+> O token expira — se parar de abrir, pegue um novo no DevTools.
+
+Limitações: câmeras que usam **WebRTC/MSE** (não HLS) o ffmpeg não abre por esse caminho.
 
 ### HLS (.m3u8) com headers
 
