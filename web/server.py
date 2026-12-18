@@ -207,6 +207,11 @@ def api_test_source():
     cfg.source.uri = src.get("uri", cfg.source.uri)
     cfg.source.headers = {k: v for k, v in (src.get("headers") or {}).items() if v}
 
+    # HLS: a variante (/0/, /1/...) muda por câmera; acha a que responde 200.
+    if cfg.source.type == "hls":
+        from app.capture import resolve_hls_variant
+        cfg.source.uri = resolve_hls_variant(cfg.source.uri, cfg.source.headers)
+
     cap = _open(cfg.source)
     try:
         if not cap.isOpened():
@@ -215,7 +220,7 @@ def api_test_source():
         if not ok or frame is None:
             return jsonify({"ok": False, "error": "abriu mas não veio frame (codec/WebRTC não suportado?)"})
         h, w = frame.shape[:2]
-        return jsonify({"ok": True, "resolution": f"{w}x{h}"})
+        return jsonify({"ok": True, "resolution": f"{w}x{h}", "uri": cfg.source.uri})
     finally:
         cap.release()
 

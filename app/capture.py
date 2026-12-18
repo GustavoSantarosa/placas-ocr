@@ -6,12 +6,47 @@ OPENCV_FFMPEG_CAPTURE_OPTIONS que o backend FFmpeg do OpenCV lê.
 from __future__ import annotations
 
 import os
+import re
 import time
+import urllib.error
+import urllib.request
 from typing import Iterator
 
 import cv2
 
 from .config import SourceConfig
+
+# .../hls/<slug>/<variante>/index.m3u8 — a variante (0,1,2...) muda por câmera e
+# ao longo do tempo (a prefeitura republica o stream noutro índice sem avisar).
+_HLS_VARIANT = re.compile(r"(?P<pre>.*/hls/[^/]+/)(?P<n>\d+)(?P<post>/index\.m3u8.*)$")
+
+
+def resolve_hls_variant(uri: str, headers: dict, tries: int = 4, timeout: float = 6.0) -> str:
+    """Para HLS do padrão .../hls/<slug>/<n>/index.m3u8, devolve a URL da PRIMEIRA
+    variante que responde 200 (testando n = 0..tries-1), começando pela que veio.
+
+    Evita o erro "não abriu" quando a câmera trocou de /0/ para /1/ etc. Se a URL
+    não casa o padrão, ou nenhuma variante responde, devolve a original intacta.
+    """
+    m = _HLS_VARIANT.match(uri)
+    if not m:
+        return uri
+
+    original = int(m.group("n"))
+    # Começa pela variante pedida, depois as outras em ordem.
+    ordem = [original] + [n for n in range(tries) if n != original]
+    for n in ordem:
+        candidate = f"{m.group('pre')}{n}{m.group('post')}"
+        req = urllib.request.Request(candidate, headers=headers or {}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                if 200 <= resp.status < 300:
+                    return candidate
+        except urllib.error.HTTPError:
+            continue  # 404/403 nessa variante: tenta a próxima
+        except Exception:  # noqa: BLE001 — rede/timeout: não insiste nesta
+            continue
+    return uri
 
 
 def _ffmpeg_options_from_headers(headers: dict) -> None:
@@ -37,6 +72,9 @@ def _open(source: SourceConfig) -> cv2.VideoCapture:
 def frames(source: SourceConfig) -> Iterator["Frame"]:
     """Gera frames já amostrados a `source.fps`, com reconexão para streams."""
     is_stream = source.type in ("rtsp", "hls")
+    # HLS: resolve a variante viva (/0/, /1/...) uma vez, antes de abrir.
+    if source.type == "hls":
+        source.uri = resolve_hls_variant(source.uri, source.headers)
     retries = 0
 
     while True:
