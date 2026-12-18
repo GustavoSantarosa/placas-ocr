@@ -18,3 +18,9 @@ fast-plate-ocr>=1.0
 # Descomente para usar o backend PaddleOCR (ver README).
 # paddleocr>=2.7
 # paddlepaddle>=2.6
+
+# --- DataHub (opcional) ---
+# SDK oficial do Falcon DataHub (consulta de placa confirmada). Zero-deps.
+# Quando publicado no PyPI, basta o nome abaixo. Enquanto isso, para usar o
+# repositório local, rode:  pip install -e ../falcon-datahub-sdk-python
+falcon-datahub-sdk>=0.1

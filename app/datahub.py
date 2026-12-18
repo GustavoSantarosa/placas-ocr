@@ -1,24 +1,29 @@
 """Consulta a placa no DataHub — SÓ para placas CONFIRMADAS.
 
-IMPORTANTE (custo/cota): uma câmera lê muitas placas por minuto. Consultar toda
-leitura estouraria o limite do proxy/DataHub. Por isso este cliente é chamado
-APENAS no momento em que a votação CONFIRMA uma placa (poucas, alta confiança),
-e cacheia por placa pra nunca consultar a mesma duas vezes na sessão.
+Esta é uma camada fina sobre o SDK oficial **falcon-datahub-sdk**
+(`pip install falcon-datahub-sdk`). O SDK cuida do HTTP, da autenticação, do
+Cloudflare e dos erros tipados; aqui ficam só as regras desta PoC:
 
-Auth: header Authorization: Bearer fdx_... (chave de API criada no painel do DataHub,
-em "Chaves de API"). Lida do ambiente DATAHUB_TOKEN — nunca hardcode a chave.
+- `ok` separa "falha técnica" de "placa não existe" (o runner trata erro como
+  None, para não poluir o histórico);
+- cache por placa, para nunca consultar a mesma duas vezes na sessão;
+- `resumo()` legível para a tela.
+
+IMPORTANTE (custo/cota): uma câmera lê muitas placas por minuto. Consultar toda
+leitura estouraria o limite do DataHub. Por isso só é chamado quando a votação
+CONFIRMA uma placa (poucas, alta confiança).
+
+Auth: chave de API `fdx_...` (painel do DataHub, "Chaves de API"), permissão
+`data:read`. Lida do ambiente `DATAHUB_TOKEN` — nunca hardcode a chave.
 """
 from __future__ import annotations
 
-import json
-import os
 import re
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 
-# Endpoint real da API do DataHub (o host datahub.* é só o front e dá 404 na API).
-BASE_URL = os.environ.get("DATAHUB_BASE_URL", "https://beta.falcon-server.com.br:8443/data-hub")
+from falcon_datahub import FalconDataHub
+from falcon_datahub.exceptions import FalconError, NotFoundError
+
 _PLATE = re.compile(r"[^A-Z0-9]")
 
 
@@ -28,7 +33,7 @@ class VehicleInfo:
     placa: str
     # ok=True: a consulta teve resposta DEFINITIVA (placa existe ou o DataHub
     # afirmou que não existe). ok=False: falha técnica (sem token, timeout, HTTP
-    # de erro, corpo ilegível) — aí `found=False` NÃO quer dizer "não existe",
+    # de erro, cota, rate limit) — aí `found=False` NÃO quer dizer "não existe",
     # quer dizer "não deu para saber". O runner trata isso como None.
     ok: bool = True
     marca: str = ""
@@ -51,15 +56,27 @@ class VehicleInfo:
 class DataHubClient:
     """Cliente mínimo e opcional. Se não houver token, fica desabilitado."""
 
-    def __init__(self, token: str | None = None, base_url: str = BASE_URL, timeout: float = 8.0):
+    def __init__(self, token: str | None = None, base_url: str | None = None, timeout: float = 15.0):
+        import os
+
         self.token = token or os.environ.get("DATAHUB_TOKEN", "")
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
+        self._base_url = base_url
+        self._timeout = timeout
         self._cache: dict[str, VehicleInfo] = {}
+        self._sdk: FalconDataHub | None = None
+        self._sdk_token: str = ""
 
     @property
     def enabled(self) -> bool:
         return bool(self.token)
+
+    def _client(self) -> FalconDataHub:
+        """Instancia (ou recria) o SDK quando o token muda — o token pode ser
+        configurado pelo painel depois que a run começou."""
+        if self._sdk is None or self._sdk_token != self.token:
+            self._sdk = FalconDataHub(token=self.token, base_url=self._base_url, timeout=self._timeout)
+            self._sdk_token = self.token
+        return self._sdk
 
     def lookup(self, placa: str) -> VehicleInfo:
         placa = _PLATE.sub("", placa.upper())
@@ -71,50 +88,29 @@ class DataHubClient:
             # mesma placa precisa poder ser reconsultada.
             return VehicleInfo(found=False, ok=False, placa=placa, error="DataHub desabilitado (sem token)")
 
-        url = f"{self.base_url}/private/v1/vehicles/{placa}/search"
-        req = urllib.request.Request(url, headers={
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/json",
-            # Cloudflare (erro 1010) barra o User-Agent padrão do urllib como bot.
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) placas-ocr",
-        })
-        info = self._fetch(req, placa)
+        info = self._fetch(placa)
         # Só guarda resultado DEFINITIVO (existe ou não-existe confirmado). Erro
-        # técnico (timeout, HTTP de erro) fica fora do cache para reconsultar.
+        # técnico (timeout, HTTP de erro, cota) fica fora do cache para reconsultar.
         if info.ok:
             self._cache[placa] = info
         return info
 
-    def _fetch(self, req, placa: str) -> VehicleInfo:
-        """Lê SEMPRE o corpo, mesmo em erro HTTP: o DataHub às vezes devolve o
-        payload de sucesso (success=true) com status 403 (política de cache/CDN).
-        Decidimos por `success`/presença de dados, não pelo status HTTP."""
-        body, status = None, None
+    def _fetch(self, placa: str) -> VehicleInfo:
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                status = resp.status
-                body = resp.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-            try:
-                body = exc.read().decode("utf-8")   # corpo do erro pode ser sucesso
-            except Exception:  # noqa: BLE001
-                body = None
-        except Exception as exc:  # noqa: BLE001 — rede/timeout/etc.
+            resp = self._client().vehicle.search(placa)
+        except NotFoundError as exc:
+            # Resposta DEFINITIVA: o DataHub afirmou que a placa não existe.
+            return VehicleInfo(found=False, ok=True, placa=placa, error=exc.message or "não encontrada")
+        except FalconError as exc:
+            # Auth, cota, rate limit, 5xx, timeout: falha técnica, não "não existe".
+            return VehicleInfo(found=False, ok=False, placa=placa, error=f"{type(exc).__name__}: {exc.message}")
+        except Exception as exc:  # noqa: BLE001 — rede inesperada
             return VehicleInfo(found=False, ok=False, placa=placa, error=f"{type(exc).__name__}")
 
-        if not body:
-            return VehicleInfo(found=False, ok=False, placa=placa, error=f"HTTP {status}")
-        try:
-            payload = json.loads(body)
-        except ValueError:
-            return VehicleInfo(found=False, ok=False, placa=placa, error=f"HTTP {status} (corpo não-JSON)")
-
-        d = payload.get("data") or {}
-        success = payload.get("success", bool(d))
-        if not success or not d:
-            return VehicleInfo(found=False, placa=placa,
-                               error=payload.get("message") or f"HTTP {status}")
+        d = resp.data if isinstance(resp.data, dict) else {}
+        if not resp.success or not d:
+            # Corpo OK mas sem veículo: o DataHub respondeu que não há.
+            return VehicleInfo(found=False, ok=True, placa=placa, error=resp.message or "não encontrada")
 
         return VehicleInfo(
             found=True, placa=placa,

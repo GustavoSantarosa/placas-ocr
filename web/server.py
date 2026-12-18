@@ -107,26 +107,35 @@ def api_datahub_set():
         os.environ.pop("DATAHUB_TOKEN", None)
         return jsonify({"ok": True, "enabled": False, "msg": "token removido"})
 
-    # testa antes de aceitar: consulta uma placa conhecida (timeout maior p/ não
-    # falhar à toa quando o pipeline está rodando e a rede está ocupada).
-    from app.datahub import DataHubClient
-    client = DataHubClient(token=token, timeout=15.0)
-    info = client.lookup(data.get("test_plate", "UQZ4F27"))
+    # testa antes de aceitar: consulta uma placa conhecida pelo SDK (timeout
+    # maior p/ não falhar à toa quando o pipeline está rodando e a rede ocupada).
+    from falcon_datahub import FalconDataHub
+    from falcon_datahub.exceptions import AuthError, FalconError, ForbiddenError
 
-    if info.error and info.error.startswith(("HTTP 401", "HTTP 403")):
+    try:
+        resp = FalconDataHub(token=token, timeout=15.0).vehicle.search(
+            data.get("test_plate", "UQZ4F27")
+        )
+    except (AuthError, ForbiddenError):
+        # Erro claro de credencial: rejeita o token.
         return jsonify({"ok": False,
                         "error": "token inválido ou sem permissão data:read"}), 400
+    except FalconError as exc:
+        # Timeout/cota/rede/not-found: o token pode estar ok; aceita e avisa.
+        os.environ["DATAHUB_TOKEN"] = token
+        if data.get("persist"):
+            _persist_env("DATAHUB_TOKEN", token)
+        return jsonify({"ok": True, "enabled": True, "sample": None,
+                        "warn": f"salvo, mas não validei agora ({type(exc).__name__})"})
 
-    # salva o token; só rejeita em erro claro de auth (acima).
+    # salva o token; validou com sucesso.
     os.environ["DATAHUB_TOKEN"] = token
     if data.get("persist"):
         _persist_env("DATAHUB_TOKEN", token)
 
-    if info.found:
-        return jsonify({"ok": True, "enabled": True, "sample": info.resumo()})
-    # timeout/cota/rede: aceitou o token, mas não validou o retorno agora
-    return jsonify({"ok": True, "enabled": True, "sample": None,
-                    "warn": f"salvo, mas não validei agora ({info.error})"})
+    d = resp.data if isinstance(resp.data, dict) else {}
+    sample = f"{d.get('marca', '')} {d.get('modelo', '')}".strip() or None
+    return jsonify({"ok": True, "enabled": True, "sample": sample})
 
 
 def _persist_env(key: str, value: str) -> None:
