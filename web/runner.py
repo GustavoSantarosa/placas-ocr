@@ -219,11 +219,23 @@ class PipelineRunner:
         # DataHub: consulta SÓ aqui (placa confirmada). Fora do lock (é HTTP).
         veiculo, existe, roubo = "", None, False
         dh = getattr(self, "_datahub", None)
+        # O token pode ter sido configurado pelo painel DEPOIS que a run começou:
+        # o client é criado uma vez no início do loop. Relê do ambiente a cada
+        # confirmação (barato) para a run em curso passar a consultar.
+        if dh is not None:
+            dh.token = os.environ.get("DATAHUB_TOKEN", "")
         if dh is not None and dh.enabled:
             info = dh.lookup(plate)
-            existe = info.found
-            roubo = info.indicios_roubo
-            veiculo = info.resumo()
+            # ⚠️ Só confia no resultado quando a consulta foi DEFINITIVA (info.ok).
+            # Falha técnica (timeout, HTTP de erro, token ruim) devolve found=False,
+            # que NÃO é "não existe" — fica None (não consultado) e não polui o
+            # histórico marcando como inexistente uma placa que existe.
+            if info.ok:
+                existe = info.found
+                roubo = info.indicios_roubo
+                veiculo = info.resumo()
+            else:
+                veiculo = info.resumo()  # mostra o erro na lista da sessão
 
         # Salva o frame do veículo SÓ quando o DataHub confirma que existe.
         frame_url = ""

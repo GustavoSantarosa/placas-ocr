@@ -26,6 +26,11 @@ _PLATE = re.compile(r"[^A-Z0-9]")
 class VehicleInfo:
     found: bool
     placa: str
+    # ok=True: a consulta teve resposta DEFINITIVA (placa existe ou o DataHub
+    # afirmou que não existe). ok=False: falha técnica (sem token, timeout, HTTP
+    # de erro, corpo ilegível) — aí `found=False` NÃO quer dizer "não existe",
+    # quer dizer "não deu para saber". O runner trata isso como None.
+    ok: bool = True
     marca: str = ""
     modelo: str = ""
     ano: str = ""
@@ -62,9 +67,9 @@ class DataHubClient:
             return self._cache[placa]
 
         if not self.enabled:
-            info = VehicleInfo(found=False, placa=placa, error="DataHub desabilitado (sem token)")
-            self._cache[placa] = info
-            return info
+            # Erro técnico NÃO é cacheado: se o token chegar depois (painel), a
+            # mesma placa precisa poder ser reconsultada.
+            return VehicleInfo(found=False, ok=False, placa=placa, error="DataHub desabilitado (sem token)")
 
         url = f"{self.base_url}/private/v1/vehicles/{placa}/search"
         req = urllib.request.Request(url, headers={
@@ -74,7 +79,10 @@ class DataHubClient:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) placas-ocr",
         })
         info = self._fetch(req, placa)
-        self._cache[placa] = info
+        # Só guarda resultado DEFINITIVO (existe ou não-existe confirmado). Erro
+        # técnico (timeout, HTTP de erro) fica fora do cache para reconsultar.
+        if info.ok:
+            self._cache[placa] = info
         return info
 
     def _fetch(self, req, placa: str) -> VehicleInfo:
@@ -93,14 +101,14 @@ class DataHubClient:
             except Exception:  # noqa: BLE001
                 body = None
         except Exception as exc:  # noqa: BLE001 — rede/timeout/etc.
-            return VehicleInfo(found=False, placa=placa, error=f"{type(exc).__name__}")
+            return VehicleInfo(found=False, ok=False, placa=placa, error=f"{type(exc).__name__}")
 
         if not body:
-            return VehicleInfo(found=False, placa=placa, error=f"HTTP {status}")
+            return VehicleInfo(found=False, ok=False, placa=placa, error=f"HTTP {status}")
         try:
             payload = json.loads(body)
         except ValueError:
-            return VehicleInfo(found=False, placa=placa, error=f"HTTP {status} (corpo não-JSON)")
+            return VehicleInfo(found=False, ok=False, placa=placa, error=f"HTTP {status} (corpo não-JSON)")
 
         d = payload.get("data") or {}
         success = payload.get("success", bool(d))
